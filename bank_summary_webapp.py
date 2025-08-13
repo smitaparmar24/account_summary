@@ -6,7 +6,8 @@ st.set_page_config(
     page_title="Account-wise Summary Uploader", layout="centered")
 st.title("🏦 Account-wise Transaction & Disputed Amount Summary")
 st.markdown(
-    "Upload **1 to 15 Excel files** and then click **Process Files** to generate the summary.")
+    "Upload **1 to 15 Excel files** and then click **Process Files** to generate the summary."
+)
 
 uploaded_files = st.file_uploader(
     "Choose Excel files",
@@ -31,7 +32,7 @@ if uploaded_files:
                 try:
                     df = pd.read_excel(uploaded_file)
 
-                    # Normalize column names
+                    
                     df.columns = [
                         str(col).strip().lower() if col is not None else ""
                         for col in df.columns
@@ -50,22 +51,37 @@ if uploaded_files:
                             columns_map['disputed amount'] = col
                         elif 'bank' in col or 'fi' in col:
                             columns_map['bank name'] = col
+                        elif 'ifsc' in col:  # Added IFSC detection
+                            columns_map['ifsc code'] = col
 
                     
                     required = {'acknowledgement no.',
                                 'transaction amount', 'account no.'}
                     if not required.issubset(columns_map):
                         st.warning(
-                            f"Missing required columns in {uploaded_file.name}. Columns detected: {list(columns_map.keys())}. Skipping.")
+                            f"Missing required columns in {uploaded_file.name}. Columns detected: {list(columns_map.keys())}. Skipping."
+                        )
                         continue
 
                     
                     data = df[[columns_map['account no.'],
-                               columns_map['acknowledgement no.'], columns_map['transaction amount']]]
+                               columns_map['acknowledgement no.'],
+                               columns_map['transaction amount']]]
                     data.columns = ['account no.',
                                     'acknowledgement no.', 'transaction amount']
+
+                    
                     data['bank name'] = df[columns_map['bank name']
                                            ] if 'bank name' in columns_map else 'Unknown'
+
+                    
+                    if 'ifsc code' in columns_map:
+                        data['ifsc code'] = df[columns_map['ifsc code']].astype(
+                            str).str.strip()
+                    else:
+                        data['ifsc code'] = 'Unknown'
+
+                    
                     data['disputed amount'] = df[columns_map['disputed amount']
                                                  ] if 'disputed amount' in columns_map else 0
 
@@ -89,20 +105,24 @@ if uploaded_files:
             if all_data:
                 combined_df = pd.concat(all_data, ignore_index=True)
 
-                summary = combined_df.groupby(['account no.', 'bank name']).agg({
+                
+                summary = combined_df.groupby(['account no.', 'bank name', 'ifsc code']).agg({
                     'acknowledgement no.': pd.Series.nunique,
                     'transaction amount': 'sum',
                     'disputed amount': 'sum'
                 }).reset_index()
 
+                
                 summary.columns = [
                     'Account No.',
                     'Bank Name',
+                    'IFSC Code',
                     'Distinct Ack No. Count',
                     'Total Transaction Amount',
                     'Total Disputed Amount'
                 ]
 
+                
                 summary['Total Transaction Amount'] = summary['Total Transaction Amount'].map(
                     '{:,.2f}'.format)
                 summary['Total Disputed Amount'] = summary['Total Disputed Amount'].map(
@@ -113,8 +133,8 @@ if uploaded_files:
 
                 
                 buffer = io.BytesIO()
-                MAX_ROWS = 1_048_576  
-                MAX_DATA_ROWS = MAX_ROWS - 1  
+                MAX_ROWS = 1_048_576
+                MAX_DATA_ROWS = MAX_ROWS - 1
 
                 with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
                     if not summary.empty:
@@ -130,7 +150,8 @@ if uploaded_files:
                                 writer, sheet_name="Summary", index=False)
                     else:
                         pd.DataFrame({"Message": ["No valid data to summarize"]}).to_excel(
-                            writer, sheet_name="Info", index=False)
+                            writer, sheet_name="Info", index=False
+                        )
 
                 buffer.seek(0)
 
